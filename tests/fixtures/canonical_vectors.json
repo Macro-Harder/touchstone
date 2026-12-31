@@ -1,0 +1,85 @@
+{
+ "marker": "synthetic",
+ "note": "Canonical JSON v1 golden vectors from DESIGN-PLAN.md section 3.4. Each vector records its input value, its canonical bytes as text, and the SHA-256 of those bytes as 64 lower case hexadecimal characters. The expected hashes in this file were computed from the stated canonical bytes, not copied from the plan, because the plan names the vectors and leaves the hash values to the test step. The vectors are anchored independently by the literal expected canonical texts and hashes written in tests/test_slice0_canonical.py, derived by hand from the section 3.4 specification; the test asserts this fixture against those literals.",
+ "synthetic": true,
+ "vectors": [
+  {
+   "canonical_text": "{}",
+   "input": {},
+   "name": "empty_object",
+   "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+  },
+  {
+   "canonical_text": "{\"a\":2,\"b\":1}",
+   "input": {
+    "a": 2,
+    "b": 1
+   },
+   "name": "keys_out_of_order",
+   "sha256": "d3626ac30a87e6f7a6428233b3c68299976865fa5508e4267c5415c76af7a772"
+  },
+  {
+   "canonical_text": "{\"a\":{\"y\":\"x\",\"z\":[1,2,3]}}",
+   "input": {
+    "a": {
+     "y": "x",
+     "z": [
+      1,
+      2,
+      3
+     ]
+    }
+   },
+   "name": "nested_object_with_list",
+   "sha256": "999f87cf1741a0382c4db9d90badae66e4ef88541a9775a2579ad417b04b9400"
+  },
+  {
+   "canonical_text": "\"café\"",
+   "input": "café",
+   "name": "non_ascii_text",
+   "sha256": "28380feb8724d669bc8d4cf5b5a5bb1adbdc61b81ebd06f3fabc567b4f3b0fc5"
+  },
+  {
+   "canonical_text": "\"café\"",
+   "input": "café",
+   "name": "decomposed_text_normalises",
+   "sha256": "28380feb8724d669bc8d4cf5b5a5bb1adbdc61b81ebd06f3fabc567b4f3b0fc5"
+  },
+  {
+   "canonical_text": "[0,-7,123456789012345678901234567890]",
+   "input": [
+    0,
+    -7,
+    123456789012345678901234567890
+   ],
+   "name": "integer_set",
+   "sha256": "14b8fc9e980cc6da9a44375394e0d467c9a3fa76a80bfe51a874e7844582b9eb"
+  },
+  {
+   "canonical_text": "[{\"case_id\":\"synthetic-case-1\"},{\"case_id\":\"synthetic-case-2\"}]",
+   "input": [
+    {
+     "case_id": "synthetic-case-1"
+    },
+    {
+     "case_id": "synthetic-case-2"
+    }
+   ],
+   "name": "two_case_ordered_list",
+   "sha256": "c300cd25f4f57455a70db284fa2db99e543a94eebf1693095c1f0db87af800c5"
+  },
+  {
+   "canonical_text": "[{\"case_id\":\"synthetic-case-2\"},{\"case_id\":\"synthetic-case-1\"}]",
+   "input": [
+    {
+     "case_id": "synthetic-case-2"
+    },
+    {
+     "case_id": "synthetic-case-1"
+    }
+   ],
+   "name": "two_case_reversed_list",
+   "sha256": "e6c117462c0ab148a319c6adfd64ef448b582d5d9cf54b9ea9c62231978f9c79"
+  }
+ ]
+}

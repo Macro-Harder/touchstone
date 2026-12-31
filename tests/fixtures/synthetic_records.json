@@ -1,0 +1,64 @@
+{
+  "marker": "synthetic",
+  "note": "Synthetic example record inputs for the Touchstone test suite. Every record here is synthetic, names no domain and no curator, and is marked synthetic. The domain name value is the literal word synthetic, which names no seed domain. No record here carries a stored disposition field, per DESIGN-PLAN.md section 3.1.",
+  "records": [
+    {
+      "domain_name": "synthetic",
+      "facts": [
+        {
+          "name": "score",
+          "value": {
+            "tag": "Int",
+            "value": 7
+          }
+        },
+        {
+          "name": "label",
+          "value": {
+            "tag": "Text",
+            "value": "synthetic facts marker one"
+          }
+        }
+      ],
+      "proposed_kind": "accept",
+      "proposed_reason": "synthetic reason marker one",
+      "proposed_text": "synthetic inference marker one",
+      "proposer_id": "synthetic-proposer",
+      "record_id": "synthetic-rec-1",
+      "standards": [],
+      "supersedes_id": null
+    },
+    {
+      "domain_name": "synthetic",
+      "facts": [
+        {
+          "name": "score",
+          "value": {
+            "tag": "Int",
+            "value": 3
+          }
+        },
+        {
+          "name": "flag",
+          "value": {
+            "tag": "Bool",
+            "value": true
+          }
+        }
+      ],
+      "proposed_kind": "edit",
+      "proposed_reason": "synthetic reason marker two",
+      "proposed_text": "synthetic inference marker two",
+      "proposer_id": "synthetic-proposer",
+      "record_id": "synthetic-rec-2",
+      "standards": [
+        [
+          "synthetic-std-1",
+          1
+        ]
+      ],
+      "supersedes_id": null
+    }
+  ],
+  "synthetic": true
+}
