@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "touchstone"
+version = "1.0.0"
+description = "A decision standards and eval substrate: an owned, versioned registry of operational decisions, dispositions, frozen eval sets, replay scoring, conformance checks and surface reports."
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.9"
+
+[project.scripts]
+touchstone = "touchstone.cli:main"
+
+[tool.setuptools]
+packages = ["touchstone"]
