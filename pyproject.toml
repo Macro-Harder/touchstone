@@ -1,3 +1,8 @@
+# Offline install form: the install steps in README.md install
+# with no build isolation, using the setuptools the venv itself
+# bundles, so no network access is needed to build this package.
+# The requirement below names the floor that bundled setuptools
+# must meet.
 [build-system]
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"

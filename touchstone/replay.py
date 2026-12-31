@@ -22,8 +22,10 @@ under N-016; the runs scored here are over set values supplied
 directly as inputs.
 """
 import unicodedata
+from concurrent import futures
+from typing import Any, Callable, Optional, Tuple
 
-from touchstone import canonical, runner
+from touchstone import canonical
 from touchstone.shapes import CandidateOutput, CandidateRef, ReplayRun
 
 KINDS = ("accept", "edit", "merge", "reject")
@@ -127,18 +129,59 @@ def candidate_label(candidate):
     return str(candidate)
 
 
+def _local_run_case(candidate: Callable[[Any], Any], case: Any,
+                    timeout_per_case: float) -> Tuple[Any, Optional[str]]:
+    """Fallback case runner for direct module calls.
+
+    The service dispatch home injects the runner boundary
+    run_case (Service.replay binds touchstone.runner.run_case);
+    this local form stands only for calls made directly on this
+    module, and it carries the same contract: (raw, None) on a
+    return, (None, reason) on a raise or a timeout.
+    """
+    executor = futures.ThreadPoolExecutor(max_workers=1)
+    try:
+        future = executor.submit(candidate, case)
+        try:
+            raw = future.result(timeout=timeout_per_case)
+        except futures.TimeoutError:
+            return (None, "timeout")
+        except Exception as exc:  # noqa: BLE001, mirrors runner.run_case, build-03 seam
+            return (None, "candidate raised: %s" % (exc,))
+        return (raw, None)
+    finally:
+        executor.shutdown(wait=False)
+
+
 def run_replay(candidate, eval_set, cases,
-               timeout_per_case=DEFAULT_TIMEOUT_PER_CASE):
+               timeout_per_case=DEFAULT_TIMEOUT_PER_CASE,
+               run_case=None, resolve_locator=None,
+               case_inputs=None):
     """Run one candidate over one set value and record the run.
 
     The candidate is resolved and run only through the runner
     boundary, which holds no registry write path, and a candidate
     failure is contained per case at that boundary as a per case
     result of error, never as an operation failure of the run.
+    The runner boundary callables reach this module only as the
+    run_case and resolve_locator arguments, bound by the service
+    layer dispatch home (Service.replay); this module holds no
+    runner import of its own. Where the service layer supplies
+    case_inputs, a mapping of case id to the case input value it
+    built for that case in the plan line 131 form (the facts
+    layer and the standards layer of the source record, with
+    the inference layer withheld), the runner boundary receives
+    that built value for the case instead of the EvalCase, so
+    the candidate never receives the EvalCase expected outcome
+    snapshot. Direct calls supply no case_inputs and the runner
+    callable receives the case value as it stands.
     """
     label = candidate_label(candidate)
+    if run_case is None:
+        run_case = _local_run_case
     if isinstance(candidate, CandidateRef):
-        resolved = runner.resolve_locator(candidate.locator)
+        resolved = (resolve_locator(candidate.locator)
+                    if resolve_locator is not None else None)
     elif callable(candidate):
         resolved = candidate
     else:
@@ -151,8 +194,11 @@ def run_replay(candidate, eval_set, cases,
                 "candidate does not resolve inside the runner "
                 "boundary"))
             continue
-        raw, error_reason = runner.run_case(
-            resolved, case, timeout_per_case)
+        case_value = case
+        if case_inputs is not None:
+            case_value = case_inputs.get(case.case_id, case)
+        raw, error_reason = run_case(
+            resolved, case_value, timeout_per_case)
         if error_reason is not None:
             rows.append(CaseResult(case.case_id, "error",
                                    error_reason))

@@ -84,17 +84,17 @@ def make_service(count=3):
 class TestFullExport(unittest.TestCase):
     def test_export_full_registry_reread_count_and_head_hash_match(self):
         service = make_service(3)
-        bundle = service.export()
+        before = service.list_entries()
+        bundle = service.export(range_start=1, range_end=3)
         reread = export_module.read_bundle(bundle.text)
         self.assertNotIsInstance(reread, OperationError)
         self.assertEqual(reread.entry_count, bundle.entry_count)
         self.assertEqual(reread.head_hash, bundle.head_hash)
-        entries = service.list_entries()
-        self.assertEqual(bundle.entry_count, len(entries))
-        self.assertEqual(bundle.head_hash, entries[-1].entry_hash)
+        self.assertEqual(bundle.entry_count, len(before))
+        self.assertEqual(bundle.head_hash, before[-1].entry_hash)
 
     def test_full_export_format_version_is_tef_1(self):
-        bundle = make_service(1).export()
+        bundle = make_service(1).export(range_start=1, range_end=1)
         self.assertEqual(bundle.format_version, "TEF-1")
 
 
@@ -114,19 +114,19 @@ class TestRangeExport(unittest.TestCase):
 
 class TestVerificationFromDescriptionAlone(unittest.TestCase):
     def test_good_bundle_verifies_without_live_registry(self):
-        bundle = make_service(3).export()
+        bundle = make_service(3).export(range_start=1, range_end=3)
         result = export_module.verify_bundle(bundle.text)
         self.assertEqual(result.outcome, "pass")
 
     def test_truncated_bundle_fails_whole(self):
-        bundle = make_service(3).export()
+        bundle = make_service(3).export(range_start=1, range_end=3)
         lines = bundle.text.splitlines()
         truncated = "\n".join(lines[:-1]) + "\n"
         result = export_module.verify_bundle(truncated)
         self.assertEqual(result.outcome, "fail")
 
     def test_bundle_with_unknown_field_fails_whole(self):
-        bundle = make_service(2).export()
+        bundle = make_service(2).export(range_start=1, range_end=2)
         lines = bundle.text.splitlines()
         tampered = lines[0].replace('"bundle_id"', '"unknown_field":"x","bundle_id"', 1)
         self.assertNotEqual(tampered, lines[0])
@@ -134,7 +134,7 @@ class TestVerificationFromDescriptionAlone(unittest.TestCase):
         self.assertEqual(result.outcome, "fail")
 
     def test_bundle_with_unknown_format_version_fails_whole(self):
-        bundle = make_service(2).export()
+        bundle = make_service(2).export(range_start=1, range_end=2)
         text = bundle.text.replace('"TEF-1"', '"TEF-UNKNOWN"', 1)
         self.assertNotEqual(text, bundle.text)
         result = export_module.verify_bundle(text)
@@ -143,7 +143,7 @@ class TestVerificationFromDescriptionAlone(unittest.TestCase):
 
 class TestManifestTamper(unittest.TestCase):
     def test_manifest_entry_count_altered_bundle_hash_left_standing_fails_whole(self):
-        bundle = make_service(3).export()
+        bundle = make_service(3).export(range_start=1, range_end=3)
         text = bundle.text
         count = bundle.entry_count
         tampered = text.replace('"entry_count":%d' % count, '"entry_count":%d' % (count + 1), 1)
@@ -154,7 +154,7 @@ class TestManifestTamper(unittest.TestCase):
 
 class TestTrailerEndValue(unittest.TestCase):
     def test_trailer_end_value_differing_from_manifest_entry_count_is_invalid_whole(self):
-        bundle = make_service(3).export()
+        bundle = make_service(3).export(range_start=1, range_end=3)
         lines = bundle.text.splitlines()
         count = bundle.entry_count
         trailer = lines[-1]
@@ -165,7 +165,7 @@ class TestTrailerEndValue(unittest.TestCase):
         self.assertEqual(result.outcome, "fail")
 
     def test_no_partial_bundle_is_returned_on_trailer_mismatch(self):
-        bundle = make_service(3).export()
+        bundle = make_service(3).export(range_start=1, range_end=3)
         lines = bundle.text.splitlines()
         count = bundle.entry_count
         bad_trailer = lines[-1].replace(str(count), str(count + 5), 1)

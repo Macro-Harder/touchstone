@@ -119,11 +119,15 @@ def service_with_record(facts, proposed_kind="accept", claimed=None,
     stands at after the capture, read from its last entry.
     """
     service = Service()
+    seed = service.capture(record_dict(
+        facts, standards=[], record_id="synthetic-rec-0"))
+    if isinstance(seed, OperationError):
+        raise AssertionError("seed capture was refused: %r" % (seed,))
     for standard_id in dict.fromkeys(
             pair[0] for pair in (claimed if claimed is not None
                                  else [("synthetic-std-1", 1)])):
         service.create_draft_standard(std(
-            standard_id, "accept", ["synthetic-case-1"], status="draft"))
+            standard_id, "accept", ["synthetic-rec-0"], status="draft"))
     result = service.capture(record_dict(
         facts, proposed_kind=proposed_kind, standards=claimed,
         record_id=record_id))

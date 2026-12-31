@@ -29,12 +29,15 @@ the draft.
 
 ## Install
 
-Prerequisites, each checked before install begins: a Python 3
-interpreter on the path; a writable location for the venv the
-install creates; a writable registry location named by the
-Touchstone home setting, the TOUCHSTONE_HOME environment
-variable; and, for the MCP registration only, the AgenC
-install the server is registered with.
+Prerequisites, each checked before install begins: a Python
+3.11 interpreter on the path, under the name python3.11 (the
+venv that interpreter creates bundles pip and setuptools,
+which the offline install below uses); a writable location
+for the venv the install creates; a writable registry
+location named by the Touchstone home setting, the
+TOUCHSTONE_HOME environment variable; and, for the MCP
+registration only, the AgenC install the server is registered
+with.
 
 Install steps, in order, from a clean clone, runnable exactly
 as written. Failure at any step stops the install at that
@@ -46,16 +49,20 @@ step.
        git clone <shipped tree location> touchstone
        cd touchstone
 
-2. Create a venv inside that directory with the Python 3
+2. Create a venv inside that directory with the Python 3.11
    interpreter:
 
-       python3 -m venv .venv
+       python3.11 -m venv .venv
 
 3. Install the package into the venv from the local tree,
    with no network access. Touchstone uses the Python standard
-   library only:
+   library only. The install runs with no build isolation, so
+   it builds with the setuptools the venv itself bundles
+   (setuptools 79 in the Python 3.11 venv, which meets the
+   setuptools>=61 requirement the package build system names)
+   and fetches nothing:
 
-       .venv/bin/python -m pip install --no-index .
+       .venv/bin/python -m pip install --no-index --no-build-isolation .
 
 4. Run the installed command line interface help command and
    record its output:
@@ -129,6 +136,28 @@ result as JSON:
 Run touchstone with a subcommand and --help for the help text
 of one operation.
 
+The command line service stands over a registry file where a
+registry path is named, so a workflow carried across command
+line invocations persists: a record captured in one invocation
+can be dispositioned in the next, against the same registry
+file. The directory holding the registry file must already exist: where it does not, the command returns the operation error form with code storage and the field named as registry, and creates nothing. Name the registry file with the --registry option:
+
+    touchstone --registry registry.txt capture payload.json
+    touchstone --registry registry.txt disposition payload.json
+
+Where no --registry option is named, the TOUCHSTONE_HOME
+setting names the registry: the setting names the Touchstone
+home directory, and the registry file stands inside it under
+the name registry.txt. Where neither form names a path, the
+command holds one in memory registry for the life of that one
+invocation, and nothing persists to the next invocation.
+
+A payload is bounded at 1,000,000 bytes, read from standard
+input or from a named payload file alike. An input past that
+bound is refused in the one operation error form, with code
+boundary and the field named as stdin or as file, and no
+operation is run on it.
+
 The AgenC MCP server is the module touchstone.server, run as
 a process speaking MCP over standard input and standard
 output, with one tool per operation, named touchstone_
@@ -140,6 +169,20 @@ touchstone_verify, touchstone_census, touchstone_export,
 touchstone_report, touchstone_retire. Each tool takes the
 same payload form as the command line subcommand of its name
 and returns the same result form.
+
+## First run and Reject run
+
+Two single commands, run from the shipped tree, show the
+product working and show a refusal in its returned form. The
+first runs the installed command help and succeeds. The
+second asks for a capture claiming a standard id that no
+standard on a fresh service resolves to, and the capture is
+refused: the result returned names the unresolved standard in
+the one operation error form.
+
+First run: `python3 -m touchstone.cli --help`
+
+Reject run: `printf '%s' '{"record": {"record_id": "synthetic-rec-1", "proposer_id": "synthetic-proposer", "facts": [{"name": "score", "value": {"tag": "Int", "value": 7}}], "standards": [["synthetic-std-1", 1]], "proposed_text": "synthetic proposed text", "proposed_reason": "synthetic reason", "proposed_kind": "accept", "supersedes_id": null, "domain_name": "synthetic"}}' | python3 -m touchstone.cli capture`
 
 ## The first walk
 
@@ -180,6 +223,15 @@ that level, and the first failing entry where one fails. The
 registry is append only and hash chained: the chain gives
 tamper evidence only, and does not prove the records true,
 unbiased, or complete.
+
+The full verification grade rests in part on the census
+sidecar file that stands beside a file backed registry. That
+sidecar file is not itself tamper evidence: it carries no hash
+and no chain, and anyone or anything that edits or deletes it
+changes the grade the registry receives. A registry file
+copied without its sidecar grades unverified instead of fail,
+because the census the sidecar held does not travel with the
+copy.
 
 ## Export format
 

@@ -66,7 +66,11 @@ class TestAC01ThreeSeparateLabelledParts(unittest.TestCase):
                     "value": {"tag": "Text",
                               "value": "synthetic facts marker"}}],
             proposed_text="synthetic inference marker")
-        service.create_draft_standard(synthetic_standard(status="draft"))
+        capture_call(service, synthetic_record_dict(
+            "synthetic-rec-0", standards=[]))
+        standard = synthetic_standard(status="draft")
+        standard.source_case_ids = ["synthetic-rec-0"]
+        service.create_draft_standard(standard)
         capture_call(service, record)
         facts, standards, inference = read_parts(service,
                                                  "synthetic-rec-1")
@@ -187,7 +191,11 @@ class TestEmptyStandardsLayer(unittest.TestCase):
 
     def test_nonempty_standards_layer_is_not_marked_empty(self):
         service = Service()
-        service.create_draft_standard(synthetic_standard(status="draft"))
+        capture_call(service, synthetic_record_dict(
+            "synthetic-rec-0", standards=[]))
+        standard = synthetic_standard(status="draft")
+        standard.source_case_ids = ["synthetic-rec-0"]
+        service.create_draft_standard(standard)
         capture_call(service, synthetic_record_dict(
             "synthetic-rec-1", standards=[("synthetic-std-1", 1)]))
         record = service.read_record("synthetic-rec-1")

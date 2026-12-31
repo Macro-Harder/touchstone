@@ -38,6 +38,15 @@ from touchstone.shapes import (
     StandardCondition, SurfaceReport, VerificationResult,
 )
 from touchstone.store import Store
+from touchstone import capture as capture_module
+from touchstone import conformance as conformance_module
+from touchstone import disposition as disposition_module
+from touchstone import engine as engine_module
+from touchstone import report as report_module
+from touchstone.engine import (
+    ConditionResult, EngineResult, evaluate_condition,
+)
+from touchstone.report import VersionBreakAnnotation
 
 RECORD_FIELDS = {"record_id", "proposer_id", "facts", "standards",
                  "proposed_text", "proposed_reason", "proposed_kind",
@@ -86,37 +95,6 @@ def _fact_value(value_dict):
         return None
 
 
-def evaluate_condition(facts_by_name, condition):
-    """Return (held, reason). Section 3.2 semantics, total."""
-    fact = facts_by_name.get(condition.field_name)
-    if fact is None:
-        return (False, "missing_field")
-    value = condition.value
-    comparison = condition.comparison
-    if comparison in ("eq", "ne"):
-        if fact.tag != value.tag:
-            return (False, "type_mismatch")
-        held = fact == value
-        return (held if comparison == "eq" else not held, None)
-    if comparison in ("lt", "le", "gt", "ge"):
-        if fact.tag != "Int" or value.tag != "Int":
-            return (False, "type_mismatch")
-        if comparison == "lt":
-            return (fact.value < value.value, None)
-        if comparison == "le":
-            return (fact.value <= value.value, None)
-        if comparison == "gt":
-            return (fact.value > value.value, None)
-        return (fact.value >= value.value, None)
-    if comparison == "in_list":
-        if value.tag != "TextList" or fact.tag != "Text":
-            return (False, "type_mismatch")
-        return (fact.value in value.value, None)
-    if comparison == "text_contains":
-        if fact.tag != "Text" or value.tag != "Text":
-            return (False, "type_mismatch")
-        return (value.value in fact.value, None)
-    return (False, "type_mismatch")
 
 
 class Service:
@@ -131,7 +109,7 @@ class Service:
         self._rebuild_indexes()
 
     def _rebuild_indexes(self):
-        for entry in self.registry.entries:
+        for entry in self.registry.iter_entries():
             if entry.kind == "disposition" and isinstance(entry.payload, dict):
                 payload = entry.payload
                 if payload.get("refused_outcome") is None and payload.get("kind") in KINDS:
@@ -165,10 +143,12 @@ class Service:
 
     # ---- internal reads ----
     def list_entries(self):
-        return list(self.registry.entries)
+        # Materializes on demand for its caller, per the plan
+        # section 4 read bound: the caller chooses to collect.
+        return list(self.registry.iter_entries())
 
     def get_entry(self, position):
-        for entry in self.registry.entries:
+        for entry in self.registry.iter_entries():
             if entry.position == int(position):
                 return entry
         return OperationError(code="validation",
@@ -190,13 +170,13 @@ class Service:
                 if case.source_record_id == record_id]
 
     def _decision_entries(self):
-        return [entry for entry in self.registry.entries
+        return [entry for entry in self.registry.iter_entries()
                 if entry.kind == "decision"]
 
     def _record_plain_by_id(self, record_id, upto=None):
         current = None
         target_entry_id = None
-        for entry in self.registry.entries:
+        for entry in self.registry.iter_entries():
             if upto is not None and entry.position > upto:
                 break
             if entry.kind == "decision" and isinstance(entry.payload, dict):
@@ -209,7 +189,7 @@ class Service:
         return current
 
     def _has_supersession(self, record_id):
-        for entry in self.registry.entries:
+        for entry in self.registry.iter_entries():
             if entry.kind == "supersession" and isinstance(entry.payload, dict):
                 if _nfc(entry.payload.get("target_record_id")) == _nfc(record_id):
                     return True
@@ -233,7 +213,7 @@ class Service:
                 "standards_empty": not plain.get("standards")}
 
     def get_disposition(self, record_id):
-        for entry in self.registry.entries:
+        for entry in self.registry.iter_entries():
             if entry.kind != "disposition" or not isinstance(entry.payload, dict):
                 continue
             payload = entry.payload
@@ -265,165 +245,41 @@ class Service:
                                 version=standard["version"],
                                 conditions=conditions,
                                 outcome=standard["outcome"],
-                                status=standard.get("status", "draft"),
+                                status="draft",
                                 source_case_ids=standard["source_case_ids"])
+        standard.status = "draft"
+        for case_id in standard.source_case_ids or []:
+            if any(_nfc(case.case_id) == _nfc(case_id)
+                   for case in self.cases):
+                continue
+            if self._record_plain_by_id(case_id) is not None:
+                continue
+            return OperationError(
+                code="validation",
+                message="source case id %s names no case or record "
+                        "the service holds" % case_id,
+                field="source_case_ids")
         self.standards[(_nfc(standard.standard_id), standard.version)] = standard
         return standard
 
     # ---- capture, Slice 2 ----
     def capture(self, record):
-        plain = record_plain(record)
-        if plain is None:
-            return OperationError(code="parse",
-                                  message="record input does not parse",
-                                  field="record")
-        extra = set(plain) - RECORD_FIELDS
-        if extra:
-            name = sorted(extra)[0]
-            return OperationError(code="parse",
-                                  message="unknown field %s" % name,
-                                  field=name)
-        for name in ("record_id", "proposer_id", "facts", "standards",
-                     "proposed_text", "proposed_reason", "proposed_kind",
-                     "domain_name"):
-            if name not in plain:
-                return OperationError(code="parse",
-                                      message="missing field %s" % name,
-                                      field=name)
-        if plain.get("proposed_kind") not in KINDS:
-            return OperationError(code="validation",
-                                  message="proposed kind outside closed set",
-                                  field="proposed_kind")
-        facts = plain.get("facts")
-        if not isinstance(facts, list):
-            return OperationError(code="parse", message="facts must be a list",
-                                  field="facts")
-        for fact in facts:
-            if not isinstance(fact, dict) or not fact.get("name"):
-                return OperationError(code="validation",
-                                      message="facts entry is unlabelled",
-                                      field="facts")
-            if _fact_value(fact.get("value")) is None:
-                return OperationError(code="validation",
-                                      message="facts entry value is not a fact value",
-                                      field="facts")
-        for pair in plain.get("standards") or []:
-            if not isinstance(pair, (list, tuple)) or len(pair) != 2:
-                return OperationError(code="validation",
-                                      message="standards entry is not an id and version pair",
-                                      field="standards")
-            if (_nfc(pair[0]), pair[1]) not in self.standards:
-                return OperationError(
-                    code="validation",
-                    message="unresolved standard id %s version %s" % (pair[0], pair[1]),
-                    field="standards")
-        for entry in self._decision_entries():
-            if _nfc(entry.payload.get("record_id")) == _nfc(plain["record_id"]):
-                return OperationError(code="validation",
-                                      message="record id already present",
-                                      field="record_id")
-        try:
-            appended = self.registry.append("decision", plain)
-        except OperationError as err:
-            return err
-        return appended
+        return capture_module.capture(self, record)
 
     # ---- disposition, Slice 2 ----
     def disposition(self, record_id, kind=None, operator_id=None,
                     reason=None, resulting_text=None, merged_from_ids=None,
                     merged_from_record_ids=None, **extra):
-        if extra:
-            name = sorted(extra)[0]
-            return OperationError(code="validation",
-                                  message="unknown field %s" % name, field=name)
-        if merged_from_ids is None:
-            merged_from_ids = merged_from_record_ids
-        plain = self._record_plain_by_id(record_id)
-        if plain is None:
-            return OperationError(code="validation",
-                                  message="unknown record %s" % record_id,
-                                  field="record_id")
-        if kind not in KINDS:
-            return OperationError(code="validation",
-                                  message="disposition kind outside closed set",
-                                  field="kind")
-        if kind in ("edit", "merge") and resulting_text is None:
-            return OperationError(code="validation",
-                                  message="resulting text required for %s" % kind,
-                                  field="resulting_text")
-        if kind not in ("edit", "merge") and resulting_text is not None:
-            return OperationError(code="validation",
-                                  message="resulting text only for edit or merge",
-                                  field="resulting_text")
-        if self.get_disposition(record_id) is not None:
-            self._append_refusal(record_id, kind, operator_id, reason,
-                                 resulting_text, merged_from_ids, None)
-            return OperationError(code="state",
-                                  message="record already has a disposition",
-                                  field="record_id")
-        if kind == "merge":
-            if not merged_from_ids:
-                return OperationError(code="validation",
-                                      message="merge requires merged from ids",
-                                      field="merged_from_ids")
-            for merged_id in merged_from_ids:
-                if self._record_plain_by_id(merged_id) is None:
-                    return OperationError(code="validation",
-                                          message="unknown merged from record %s" % merged_id,
-                                          field="merged_from_ids")
-                if self._has_supersession(merged_id):
-                    self._append_refusal(record_id, "merge", operator_id,
-                                         reason, resulting_text,
-                                         merged_from_ids, "surviving")
-                    return OperationError(
-                        code="validation",
-                        message="merge naming a record that already carries a supersession is refused",
-                        field="merged_from_ids")
-                if self.get_disposition(merged_id) is not None:
-                    self._append_refusal(record_id, "merge", operator_id,
-                                         reason, resulting_text,
-                                         merged_from_ids, "surviving")
-                    return OperationError(code="state",
-                                          message="merged from record already has a disposition",
-                                          field="merged_from_ids")
-            surviving_entry = self._append_disposition(
-                record_id, "merge", operator_id, reason, None,
-                resulting_text, list(merged_from_ids), "surviving")
-            case = self._case_from_disposition(surviving_entry.payload)
-            self.cases.append(case)
-            for merged_id in merged_from_ids:
-                self._append_disposition(
-                    merged_id, "merge", operator_id, reason, None,
-                    resulting_text, None, "merged_from")
-                self._merged_into[merged_id] = record_id
-            return case
-        entry = self._append_disposition(record_id, kind, operator_id,
-                                         reason, None, resulting_text,
-                                         None, None)
-        case = self._case_from_disposition(entry.payload)
-        self.cases.append(case)
-        return case
+        return disposition_module.disposition(self, record_id, kind, operator_id, reason, resulting_text, merged_from_ids, merged_from_record_ids, **extra)
 
     def _append_disposition(self, record_id, kind, operator_id, reason,
                             refused_outcome, resulting_text,
                             merged_from_ids, merge_role):
-        position = self.registry.next_position()
-        payload = {"disposition_id": "disp-%s" % position,
-                   "decision_record_id": record_id, "kind": kind,
-                   "operator_id": operator_id, "reason": reason,
-                   "refused_outcome": refused_outcome,
-                   "resulting_text": resulting_text,
-                   "merged_from_record_ids": merged_from_ids,
-                   "merge_role": merge_role, "position": position}
-        return self.registry.append("disposition", payload)
+        return disposition_module._append_disposition(self, record_id, kind, operator_id, reason, refused_outcome, resulting_text, merged_from_ids, merge_role)
 
     def _append_refusal(self, record_id, refused_kind, operator_id, reason,
                         resulting_text, merged_from_ids, merge_role):
-        return self._append_disposition(
-            record_id, refused_kind, operator_id, reason, refused_kind,
-            resulting_text if refused_kind in ("edit", "merge") else None,
-            list(merged_from_ids) if (refused_kind == "merge" and merged_from_ids) else None,
-            merge_role if refused_kind == "merge" else None)
+        return disposition_module._append_refusal(self, record_id, refused_kind, operator_id, reason, resulting_text, merged_from_ids, merge_role)
 
     # ---- supersession, Slice 2 ----
     def supersede(self, target, corrected=None, **extra):
@@ -490,8 +346,11 @@ class Service:
             return OperationError(code="validation",
                                   message="verification level outside closed set",
                                   field="level")
-        entries = self.registry.entries
-        total = len(entries)
+        # Verification read, Step 14 rework C14-3: the chain was
+        # verified by the streaming pass on open; this read works
+        # over the index outcome of that pass (count, first
+        # failing position, head hashes), not over a held list.
+        total = self.registry.entry_count()
         if self.registry._torn_pending:
             return VerificationResult(
                 result_id=None, level=level, range_start=range_start,
@@ -560,13 +419,13 @@ class Service:
         if count == 0:
             actual_head = GENESIS
         else:
-            if count > len(entries):
+            if count > total:
                 return VerificationResult(
                     result_id=None, level=level, range_start=range_start,
                     range_end=range_end, outcome="fail",
                     first_failing_entry_id=None, census_id=census_id,
                     verified_prefix_count=total)
-            actual_head = entries[count - 1].entry_hash
+            actual_head = self.registry.head_hash_at(count)
         outcome = "pass" if actual_head == head else "fail"
         return VerificationResult(
             result_id=None, level=level, range_start=range_start,
@@ -598,39 +457,44 @@ class Service:
 
     # ---- minimal export with census, Slice 1 (TEF-1, section 2.3) ----
     def export(self, range_start=None, range_end=None, **extra):
-        entries = list(self.registry.entries)
-        if not entries and range_start is None:
+        if range_end is None:
+            return OperationError(code="validation",
+                                  message="export range end is not stated",
+                                  field="range_end")
+        # Range read, Step 14 rework C14-3: only the stated range
+        # is streamed and held; the counts and heads come from the
+        # registry index built on open.
+        total = self.registry.entry_count()
+        if not total and range_start is None and range_end == 0:
             start, end = 1, 0
             selected = []
         else:
             start = 1 if range_start is None else range_start
-            end = len(entries) if range_end is None else range_end
-            if start < 1 or end < start - 1 or end > len(entries):
+            end = range_end
+            if start < 1 or end < start - 1 or end > total:
                 return OperationError(code="validation",
                                       message="export range outside registry",
                                       field="range_start")
-            selected = [entry for entry in entries
-                        if start <= entry.position <= end]
+            selected = self.registry.entries_in_range(start, end)
         head = selected[-1].entry_hash if selected else (
-            entries[start - 2].entry_hash if start >= 2 and len(entries) >= start - 1 else GENESIS)
+            self.registry.head_hash_at(start - 1) if start >= 2 and total >= start - 1 else GENESIS)
         bundle_hash = canonical.hash_value([entry.entry_hash for entry in selected])
-        census_position = len(entries) + 1
+        census_position = total + 1
         bundle_id = "bundle-%s" % census_position
         census_payload = {"census_id": "census-%s" % census_position,
-                          "entry_count": len(entries),
-                          "head_hash": entries[-1].entry_hash if entries else GENESIS,
+                          "entry_count": total,
+                          "head_hash": self.registry.head_hash() if total else GENESIS,
                           "position": census_position}
-        # Slice 4 seam, recorded in records/STEP-14-build-02.md: the
-        # census at export is a registry entry where the registry is
-        # file backed (the Slice 1 census form, whose tests are file
-        # backed); an in memory registry records no census entry at
-        # export, so a full export bundle count and head hash match
-        # the registry entries as the Slice 4 tests pin.
-        if self.store.path is not None:
-            try:
-                self.registry.append("census", census_payload)
-            except OperationError as err:
-                return err
+        # One export behaviour in both storage modes, Step 14R
+        # disposition D-R4 (finding C14-5): a census is recorded at
+        # the export, in the section 7 order, for in memory and
+        # file backed services alike. The bundle above is computed
+        # from the registry as it stood before this census append,
+        # so the census entry is never inside its own bundle.
+        try:
+            self.registry.append("census", census_payload)
+        except OperationError as err:
+            return err
         manifest = {"bundle_id": bundle_id, "format_version": "TEF-1",
                     "range_start": start, "range_end": end,
                     "entry_count": len(selected), "head_hash": head,
@@ -664,34 +528,7 @@ class Service:
         or None for a plain value mismatch. The engine is a pure
         function of the record and the standards given.
         """
-        if extra:
-            name = sorted(extra)[0]
-            return OperationError(code="validation",
-                                  message="unknown field %s" % name,
-                                  field=name)
-        if not isinstance(record, DecisionRecord):
-            return OperationError(code="validation",
-                                  message="engine requires a DecisionRecord value",
-                                  field="record")
-        facts_by_name = {}
-        for fact in record.facts or []:
-            if isinstance(fact, FactEntry):
-                facts_by_name[fact.name] = fact.value
-        results = []
-        for standard in standards or []:
-            condition_results = []
-            held_all = True
-            for condition in standard.conditions:
-                held, reason = evaluate_condition(facts_by_name, condition)
-                if held:
-                    reason = None
-                condition_results.append(ConditionResult(held=held, reason=reason))
-                if not held:
-                    held_all = False
-            results.append(EngineResult(standard=standard, held=held_all,
-                                        outcome=standard.outcome,
-                                        condition_results=condition_results))
-        return results
+        return engine_module.engine(self, record, standards, **extra)
 
     def conformance(self, record_id, standards, position, **extra):
         """Conformance, plan sections 2.6 and 7.
@@ -707,89 +544,13 @@ class Service:
         Standards, in the order supplied, duplicates removed. The
         result is recorded and read back by conformance_result.
         """
-        if extra:
-            name = sorted(extra)[0]
-            return OperationError(code="validation",
-                                  message="unknown field %s" % name,
-                                  field=name)
-        plain = self._record_plain_by_id(record_id)
-        if plain is None:
-            return OperationError(code="validation",
-                                  message="unknown record %s" % record_id,
-                                  field="record_id")
-        standards_empty = not plain.get("standards")
-        supporting = []
-        if standards_empty:
-            verdict = "novel"
-        else:
-            record_value = self._decision_record_value(plain, position)
-            if isinstance(record_value, OperationError):
-                return record_value
-            promoted = [standard for standard in standards or []
-                        if getattr(standard, "status", None) == "promoted"]
-            engine_results = self.engine(record_value, promoted)
-            holding = [result for result in engine_results if result.held]
-            if not holding:
-                verdict = "novel"
-            else:
-                outcomes = [result.outcome for result in holding]
-                proposed = plain.get("proposed_kind")
-                if len(set(outcomes)) > 1 or any(
-                        outcome != proposed for outcome in outcomes):
-                    verdict = "conflict"
-                else:
-                    verdict = "agree"
-                for result in holding:
-                    for case_id in result.standard.source_case_ids:
-                        if case_id not in supporting:
-                            supporting.append(case_id)
-        self._result_counter += 1
-        result = ConformanceResult(
-            result_id="result-%s" % self._result_counter,
-            record_id=record_id, verdict=verdict,
-            supporting_case_ids=supporting,
-            standards_empty=standards_empty, position=position)
-        self.results[result.result_id] = result
-        return result
+        return conformance_module.conformance(self, record_id, standards, position, **extra)
 
     def _decision_record_value(self, plain, position):
-        facts = []
-        for fact in plain.get("facts") or []:
-            if isinstance(fact, FactEntry):
-                facts.append(fact)
-                continue
-            if not isinstance(fact, dict):
-                return OperationError(code="validation",
-                                      message="facts entry is not a fact entry",
-                                      field="facts")
-            value = _fact_value(fact.get("value"))
-            if value is None:
-                return OperationError(code="validation",
-                                      message="facts entry value is not a fact value",
-                                      field="facts")
-            facts.append(FactEntry(fact.get("name"), value))
-        try:
-            return DecisionRecord(
-                record_id=plain.get("record_id"),
-                proposer_id=plain.get("proposer_id"),
-                facts=facts,
-                standards=[tuple(pair) for pair in plain.get("standards") or []],
-                proposed_text=plain.get("proposed_text"),
-                proposed_reason=plain.get("proposed_reason"),
-                proposed_kind=plain.get("proposed_kind"),
-                supersedes_id=plain.get("supersedes_id"),
-                position=position,
-                domain_name=plain.get("domain_name"))
-        except OperationError as err:
-            return err
+        return conformance_module.decision_record_value(self, plain, position)
 
     def conformance_result(self, result_id):
-        result = self.results.get(result_id)
-        if result is None:
-            return OperationError(code="validation",
-                                  message="unknown conformance result %s" % result_id,
-                                  field="result_id")
-        return result
+        return conformance_module.conformance_result(self, result_id)
 
     # ---- freeze, Slice 6 (component: freeze); retirement ----
     # ---- stands above in the Slice 3 and Slice 6 form ----
@@ -856,9 +617,24 @@ class Service:
                 message="candidate is not a callable or a "
                         "candidate reference",
                 field="candidate")
+        case_list = list(cases)
+        case_inputs = {}
+        for case in case_list:
+            record = self._record_plain_by_id(
+                getattr(case, "source_record_id", None))
+            if record is None:
+                case_inputs[case.case_id] = {
+                    "facts": [], "standards": []}
+            else:
+                case_inputs[case.case_id] = {
+                    "facts": record.get("facts") or [],
+                    "standards": record.get("standards") or []}
         run = replay_module.run_replay(
-            candidate, eval_set, list(cases),
-            timeout_per_case=timeout_per_case)
+            candidate, eval_set, case_list,
+            timeout_per_case=timeout_per_case,
+            run_case=runner_module.run_case,
+            resolve_locator=runner_module.resolve_locator,
+            case_inputs=case_inputs)
         self.results[run.run_id] = run
         return run
 
@@ -1031,128 +807,19 @@ class Service:
         kind and the registry position at which it took effect
         inside the stated range.
         """
-        if extra:
-            name = sorted(extra)[0]
-            return OperationError(code="validation",
-                                  message="unknown field %s" % name,
-                                  field=name)
-        entries = list(self.registry.entries)
-        if position is None:
-            position = entries[-1].position if entries else 0
-        start = 1 if range_start is None else range_start
-        end = position if range_end is None else range_end
-        counted = []
-        seen = set()
-        for entry in entries:
-            if entry.position > position:
-                break
-            if entry.kind != "decision" or not isinstance(entry.payload, dict):
-                continue
-            if not (start <= entry.position <= end):
-                continue
-            record_id = entry.payload.get("record_id")
-            key = _nfc(record_id)
-            if key in seen:
-                continue
-            seen.add(key)
-            counted.append((entry.position, record_id, entry.payload))
-        covered = []
-        uncovered = []
-        for _capture_position, record_id, plain in counted:
-            if self._has_disposition_at(record_id, position):
-                covered.append(record_id)
-                continue
-            if plain.get("standards") and standards and self._promoted_applies(
-                    plain, standards, position):
-                covered.append(record_id)
-                continue
-            uncovered.append(record_id)
-        annotations = []
-        for entry in entries:
-            if entry.position > position:
-                break
-            if not (start <= entry.position <= end):
-                continue
-            event_kind = None
-            if entry.kind == "retirement" and isinstance(entry.payload, dict):
-                if entry.payload.get("target_kind") == "standard":
-                    event_kind = "standard_retired"
-                elif entry.payload.get("target_kind") == "set":
-                    event_kind = "set_retired"
-            elif entry.kind == "freeze":
-                event_kind = "case_frozen"
-            elif entry.kind == "promotion" and isinstance(entry.payload, dict):
-                if entry.payload.get("verdict") == "promote" and \
-                        entry.payload.get("subject") == "standard":
-                    event_kind = "standard_promoted"
-            if event_kind is not None:
-                annotations.append(VersionBreakAnnotation(
-                    event_kind=event_kind, position=entry.position))
-        self._result_counter += 1
-        result = SurfaceReport(
-            report_id="report-%s" % self._result_counter,
-            position=position, range_start=start, range_end=end,
-            covered_count=len(covered), uncovered_count=len(uncovered),
-            denominator=len(counted),
-            uncovered_proposal_ids=uncovered,
-            version_break_annotations=annotations)
-        self.results[result.report_id] = result
-        return result
+        return report_module.report(self, range_start, range_end, position, standards, **extra)
 
     def _has_disposition_at(self, record_id, position):
-        for entry in self.registry.entries:
-            if entry.position > position:
-                break
-            if entry.kind != "disposition" or not isinstance(entry.payload, dict):
-                continue
-            payload = entry.payload
-            if payload.get("refused_outcome") is not None:
-                continue
-            if _nfc(payload.get("decision_record_id")) == _nfc(record_id):
-                return True
-        return False
+        return report_module.has_disposition_at(self, record_id, position)
 
     def _promoted_applies(self, plain, standards, position):
-        record_value = self._decision_record_value(plain, position)
-        if isinstance(record_value, OperationError):
-            return False
-        claimed = set()
-        for pair in plain.get("standards") or []:
-            if isinstance(pair, (list, tuple)) and len(pair) == 2:
-                claimed.add((_nfc(pair[0]), pair[1]))
-        promoted = [standard for standard in standards
-                    if getattr(standard, "status", None) == "promoted"
-                    and (_nfc(standard.standard_id), standard.version) in claimed]
-        if not promoted:
-            return False
-        results = self.engine(record_value, promoted)
-        return any(result.held for result in results)
+        return report_module.promoted_applies(self, plain, standards, position)
 
 
-class ConditionResult:
-    """One condition outcome of the standards engine, section 3.2."""
-
-    def __init__(self, held, reason):
-        self.held = held
-        self.reason = reason
 
 
-class EngineResult:
-    """One Standard outcome of the standards engine, section 3.2."""
-
-    def __init__(self, standard, held, outcome, condition_results):
-        self.standard = standard
-        self.held = held
-        self.outcome = outcome
-        self.condition_results = list(condition_results)
 
 
-class VersionBreakAnnotation:
-    """One version break annotation of a SurfaceReport, section 2.1."""
-
-    def __init__(self, event_kind, position):
-        self.event_kind = event_kind
-        self.position = position
 
 
 # ---- surface conversion helpers, Slice 9 ----

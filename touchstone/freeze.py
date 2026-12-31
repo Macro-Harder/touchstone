@@ -63,7 +63,11 @@ def _find_case(service, case_id):
 
 
 def _disposition_position(service, case):
-    for entry in service.registry.entries:
+    # Derived read, Step 14R C14R-2 cure: this census lookup
+    # streams the entries one at a time through iter_entries and
+    # holds none of them; the whole entry list is never
+    # materialized and the entries cache is never populated.
+    for entry in service.registry.iter_entries():
         if entry.kind != "disposition":
             continue
         payload = entry.payload

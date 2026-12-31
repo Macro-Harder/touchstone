@@ -99,7 +99,7 @@ class TestReportFace(unittest.TestCase):
         capture_ok(service, synthetic_record("synthetic-rec-2"))
         disposition_ok(service, "synthetic-rec-1", kind="accept",
                        operator_id="synthetic-operator", reason="synthetic")
-        rep = service.report()
+        rep = service.report(position=3, range_start=1, range_end=3)
         self.assertEqual(rep.denominator, 2)
         self.assertEqual(rep.covered_count, 1)
         self.assertEqual(rep.uncovered_count, 1)
@@ -115,12 +115,12 @@ class TestReportFace(unittest.TestCase):
             standard_id="synthetic-std-1", version=1,
             conditions=[StandardCondition(field_name="score", comparison="ge",
                                           value=FactValue(tag="Int", value=5))],
-            outcome="accept", status="draft", source_case_ids=["synthetic-case-1"])
+            outcome="accept", status="draft", source_case_ids=["synthetic-rec-1"])
         service.create_draft_standard(standard)
         retired = service.retire(target_kind="standard", target_id="synthetic-std-1")
         if isinstance(retired, OperationError):
             raise AssertionError("retirement was refused: %r" % (retired,))
-        rep = service.report()
+        rep = service.report(position=3, range_start=1, range_end=3)
         annotations = rep.version_break_annotations
         kinds = [item.event_kind for item in annotations]
         self.assertIn("standard_retired", kinds)
@@ -132,7 +132,7 @@ class TestDenominatorRuleD8_1(unittest.TestCase):
     def test_captured_undispositioned_record_counts_and_is_uncovered(self):
         service = Service()
         capture_ok(service, synthetic_record("synthetic-rec-1"))
-        rep = service.report()
+        rep = service.report(position=1, range_start=1, range_end=1)
         self.assertEqual(rep.denominator, 1)
         self.assertEqual(rep.covered_count, 0)
         self.assertEqual(rep.uncovered_count, 1)
@@ -142,7 +142,7 @@ class TestDenominatorRuleD8_1(unittest.TestCase):
         capture_ok(service, synthetic_record("synthetic-rec-1"))
         disposition_ok(service, "synthetic-rec-1", kind="reject",
                        operator_id="synthetic-operator", reason="synthetic")
-        rep = service.report()
+        rep = service.report(position=2, range_start=1, range_end=2)
         self.assertEqual(rep.denominator, 1)
         self.assertEqual(rep.covered_count, 1)
         self.assertEqual(rep.uncovered_count, 0)
@@ -155,7 +155,7 @@ class TestDenominatorRuleD8_1(unittest.TestCase):
         self.assertIsInstance(result, OperationError)
         self.assertIsNotNone(result.code)
         self.assertIn("synthetic-missing-std", str(result.field) + " " + str(result))
-        rep = service.report()
+        rep = service.report(position=1, range_start=1, range_end=1)
         self.assertEqual(rep.denominator, 1)
         self.assertNotIn("synthetic-rec-2", list(rep.uncovered_proposal_ids))
 
@@ -167,7 +167,7 @@ class TestDenominatorRuleD8_1(unittest.TestCase):
         result = service.supersede("synthetic-rec-1", corrected)
         if isinstance(result, OperationError):
             raise AssertionError("supersession was refused: %r" % (result,))
-        rep = service.report()
+        rep = service.report(position=2, range_start=1, range_end=2)
         self.assertEqual(rep.denominator, 1)
 
     def test_merged_from_record_counts_and_is_covered(self):
@@ -179,7 +179,7 @@ class TestDenominatorRuleD8_1(unittest.TestCase):
             operator_id="synthetic-operator", reason="synthetic",
             resulting_text="synthetic surviving text",
             merged_from_ids=["synthetic-merged-from"])
-        rep = service.report()
+        rep = service.report(position=4, range_start=1, range_end=4)
         self.assertEqual(rep.denominator, 2)
         self.assertEqual(rep.covered_count, 2)
         self.assertEqual(rep.uncovered_count, 0)
@@ -190,8 +190,8 @@ class TestDenominatorRuleD8_1(unittest.TestCase):
         capture_ok(service, synthetic_record("synthetic-rec-2"))
         disposition_ok(service, "synthetic-rec-1", kind="accept",
                        operator_id="synthetic-operator", reason="synthetic")
-        first = service.report()
-        second = service.report()
+        first = service.report(position=3, range_start=1, range_end=3)
+        second = service.report(position=3, range_start=1, range_end=3)
         self.assertEqual(first.position, second.position)
         for name in ("covered_count", "uncovered_count", "denominator"):
             self.assertEqual(getattr(first, name), getattr(second, name))
@@ -206,8 +206,8 @@ class TestA10_03_08WrongUncoveredList(unittest.TestCase):
         capture_ok(service, synthetic_record("synthetic-rec-2"))
         disposition_ok(service, "synthetic-rec-1", kind="accept",
                        operator_id="synthetic-operator", reason="synthetic")
-        rep = service.report()
-        recomputed = service.report()
+        rep = service.report(position=3, range_start=1, range_end=3)
+        recomputed = service.report(position=3, range_start=1, range_end=3)
         self.assertEqual(recomputed.position, rep.position)
         self.assertEqual(list(recomputed.uncovered_proposal_ids),
                          list(rep.uncovered_proposal_ids))
@@ -223,11 +223,12 @@ class TestA10_03_08WrongUncoveredList(unittest.TestCase):
 class TestPromotedStandardLimbFixtureRoute(unittest.TestCase):
     def test_promoted_standard_fixture_makes_record_covered(self):
         service = Service()
+        capture_ok(service, synthetic_record("synthetic-rec-0", standards=[]))
         draft = Standard(
             standard_id="synthetic-std-1", version=1,
             conditions=[StandardCondition(field_name="score", comparison="ge",
                                           value=FactValue(tag="Int", value=5))],
-            outcome="accept", status="draft", source_case_ids=["synthetic-case-1"])
+            outcome="accept", status="draft", source_case_ids=["synthetic-rec-0"])
         service.create_draft_standard(draft)
         capture_ok(service, synthetic_record(
             "synthetic-rec-1", standards=[("synthetic-std-1", 1)]))
@@ -236,7 +237,7 @@ class TestPromotedStandardLimbFixtureRoute(unittest.TestCase):
             conditions=[StandardCondition(field_name="score", comparison="ge",
                                           value=FactValue(tag="Int", value=5))],
             outcome="accept", status="promoted", source_case_ids=["synthetic-case-1"])
-        rep = service.report(standards=[promoted])
+        rep = service.report(position=2, range_start=2, range_end=2, standards=[promoted])
         self.assertEqual(rep.denominator, 1)
         self.assertEqual(rep.covered_count, 1)
         self.assertEqual(rep.uncovered_count, 0)
@@ -249,7 +250,7 @@ class TestPromotedStandardLimbFixtureRoute(unittest.TestCase):
             conditions=[StandardCondition(field_name="score", comparison="ge",
                                           value=FactValue(tag="Int", value=5))],
             outcome="accept", status="promoted", source_case_ids=["synthetic-case-1"])
-        rep = service.report(standards=[promoted])
+        rep = service.report(position=1, range_start=1, range_end=1, standards=[promoted])
         self.assertEqual(rep.denominator, 1)
         self.assertEqual(rep.covered_count, 0)
         self.assertEqual(rep.uncovered_count, 1)

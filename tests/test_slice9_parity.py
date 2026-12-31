@@ -91,6 +91,8 @@ RECORD = {
 }
 
 RECORD_2 = dict(RECORD, record_id="synthetic-rec-2")
+
+SEED_RECORD = dict(RECORD, record_id="synthetic-rec-0", standards=[])
 CORRECTED_2 = dict(RECORD_2, proposed_text="synthetic corrected text")
 
 PROMOTED_STANDARD = {
@@ -100,7 +102,7 @@ PROMOTED_STANDARD = {
                     "value": {"tag": "Int", "value": 5}}],
     "outcome": "accept",
     "status": "promoted",
-    "source_case_ids": ["synthetic-case-1"],
+    "source_case_ids": ["synthetic-rec-0"],
 }
 
 SET_DICT = {
@@ -195,6 +197,36 @@ def make_record_value():
         domain_name=RECORD["domain_name"])
 
 
+def setup_surface_library(service):
+    """The D-R1 setup act on the library surface, in the same
+    form as on the other two surfaces: capture a seed record
+    claiming no standards, then enrol the fixture standard on
+    the service through create_draft_standard naming that seed
+    as its source, the C14-13 fixture form."""
+    service.capture(dict(SEED_RECORD))
+    service.create_draft_standard(make_promoted_standard())
+
+
+def setup_surface_cli():
+    """The D-R1 setup act on the CLI surface, in the same form:
+    the seed is captured through the CLI capture operation and
+    the fixture standard is enrolled on the CLI module service
+    through create_draft_standard naming the seed as its
+    source."""
+    cli.capture({"record": SEED_RECORD})
+    cli._service.create_draft_standard(make_promoted_standard())
+
+
+def setup_surface_mcp():
+    """The D-R1 setup act on the MCP surface, in the same form:
+    the seed is captured through the MCP capture operation and
+    the fixture standard is enrolled on the server module
+    service through create_draft_standard naming the seed as
+    its source."""
+    server.touchstone_capture({"record": SEED_RECORD})
+    server._service.create_draft_standard(make_promoted_standard())
+
+
 def normalize(value):
     """Reduce a library result value to the JSON dict form the CLI
     and the MCP server return, so full values compare across
@@ -217,6 +249,7 @@ def normalize(value):
 
 def library_sequence():
     service = Service()
+    setup_surface_library(service)
     out = []
     out.append(normalize(service.capture(dict(RECORD))))
     out.append(normalize(service.capture(dict(RECORD_2))))
@@ -253,6 +286,8 @@ def library_sequence():
 
 
 def cli_sequence():
+    cli._service = Service()
+    setup_surface_cli()
     out = []
     out.append(normalize(cli.capture({"record": RECORD})))
     out.append(normalize(cli.capture({"record": RECORD_2})))
@@ -289,6 +324,8 @@ def cli_sequence():
 
 
 def mcp_sequence():
+    server._service = Service()
+    setup_surface_mcp()
     out = []
     out.append(normalize(server.touchstone_capture({"record": RECORD})))
     out.append(normalize(server.touchstone_capture({"record": RECORD_2})))
@@ -334,7 +371,14 @@ OPERATION_NAMES = [
 class TestConformanceParityAC07(unittest.TestCase):
     def test_same_decision_record_same_conformance_outcome_on_all_surfaces(self):
         service = Service()
+        setup_surface_library(service)
         service.capture(dict(RECORD))
+        cli._service = Service()
+        setup_surface_cli()
+        cli.capture({"record": RECORD})
+        server._service = Service()
+        setup_surface_mcp()
+        server.touchstone_capture({"record": RECORD})
         standards_list = [make_promoted_standard()]
         position = service.list_entries()[-1].position
         library_result = service.conformance(

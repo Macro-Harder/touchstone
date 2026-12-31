@@ -122,7 +122,7 @@ class TestCensusRule(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             service, _path = make_file_service(directory, count=3)
             before = service.list_entries()
-            service.export()
+            service.export(range_start=1, range_end=3)
             entries = service.list_entries()
             censuses = entries_of_kind(service, "census")
             self.assertEqual(len(censuses), 1)
@@ -136,7 +136,7 @@ class TestCensusRule(unittest.TestCase):
     def test_full_verification_compares_against_latest_census(self):
         with tempfile.TemporaryDirectory() as directory:
             service, _path = make_file_service(directory, count=2)
-            service.export()
+            service.export(range_start=1, range_end=2)
             census_id = field(
                 entry_payload(entries_of_kind(service, "census")[0]),
                 "census_id")
@@ -160,7 +160,7 @@ class TestErasureWalkthrough(unittest.TestCase):
     def test_erase_copy_in_whole_grades_fail_against_its_census(self):
         with tempfile.TemporaryDirectory() as directory:
             service, path = make_file_service(directory, count=3)
-            service.export()
+            service.export(range_start=1, range_end=3)
             census_id = field(
                 entry_payload(entries_of_kind(service, "census")[0]),
                 "census_id")
@@ -174,7 +174,7 @@ class TestErasureWalkthrough(unittest.TestCase):
     def test_erase_copy_in_part_grades_fail_against_its_census(self):
         with tempfile.TemporaryDirectory() as directory:
             service, path = make_file_service(directory, count=3)
-            service.export()
+            service.export(range_start=1, range_end=3)
             census_id = field(
                 entry_payload(entries_of_kind(service, "census")[0]),
                 "census_id")
@@ -189,7 +189,7 @@ class TestErasureWalkthrough(unittest.TestCase):
     def test_erased_copy_never_grades_as_a_fresh_valid_registry(self):
         with tempfile.TemporaryDirectory() as directory:
             service, path = make_file_service(directory, count=2)
-            service.export()
+            service.export(range_start=1, range_end=2)
             erased = copy_registry(path, directory, "erased.txt")
             erased.write_bytes(b"")
             reopened = Service(registry_path=str(erased))

@@ -98,7 +98,7 @@ class TestBoundary1RecordShape(unittest.TestCase):
                 proposed_reason="synthetic reason",
                 proposed_kind="accept", supersedes_id=None, position=1,
                 domain_name=SYNTHETIC, disposition="accept")
-        except TypeError:
+        except OperationError:
             return
         self.fail("DecisionRecord accepted a stored disposition field")
 

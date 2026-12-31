@@ -29,28 +29,8 @@ from touchstone.service import (
     set_value,
     standard_value,
 )
-from touchstone.shapes import OperationError
 
 _service = Service()
-
-
-def _ensure_record(record, standards):
-    """Present a payload record to the module service registry,
-    in the same form the command line surface states: where the
-    record is not in this surface registry, first record the
-    draft standards the payload carries, then capture it."""
-    existing = _service.read_record(record["record_id"])
-    if not isinstance(existing, OperationError):
-        return None
-    for item in standards or []:
-        try:
-            _service.create_draft_standard(standard_value(item))
-        except OperationError:
-            continue
-    captured = _service.capture(record)
-    if isinstance(captured, OperationError):
-        return captured
-    return None
 
 
 def touchstone_capture(payload):
@@ -97,17 +77,24 @@ def touchstone_engine(payload):
 
 
 def touchstone_conformance(payload):
+    """Conformance, a thin caller of the pinned service form,
+    in the same form the command line surface states: this
+    surface enrols no standard and captures no record as a side
+    effect, the position is the payload position where one is
+    stated, otherwise the standing position of this surface
+    service, and a record that does not stand captured on this
+    service returns the section 7 unknown record refusal from
+    the service, in the same returned OperationError form the
+    library surface returns.
+    """
     standards = payload.get("standards") or []
-    if "record" in payload:
-        problem = _ensure_record(payload["record"], standards)
-        if problem is not None:
-            return plain_form(problem)
-        record_id = payload["record"]["record_id"]
-    else:
+    if "record_id" in payload:
         record_id = payload["record_id"]
-    entries = _service.list_entries()
+    else:
+        record_id = payload["record"]["record_id"]
     position = payload.get("position")
     if position is None:
+        entries = _service.list_entries()
         position = entries[-1].position if entries else 0
     return plain_form(_service.conformance(
         record_id,
